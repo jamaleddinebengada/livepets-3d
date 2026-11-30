@@ -133,6 +133,7 @@ fun runEngineTests(args: Array<String>): Int {
         check("rarely repeats the same behaviour twice in a row", repeats < n * 0.12f, "repeats=$repeats")
         check("husky personality: runs/plays/howls", (counts["zoomies"] ?: 0) > 0 && (counts["play"] ?: 0) > 0 && (counts["vocal"] ?: 0) > 0)
         check("purposeful behaviours are chosen (explore, go home, come to you)", (counts["explore"] ?: 0) > 0 && (counts["come_to_user"] ?: 0) > 0)
+        check("new combined behaviours happen (greet, fetch, bounce, patrol)", listOf("greet", "fetch", "bounce", "patrol").all { (counts[it] ?: 0) > 0 }, counts.toString())
         val tiredBrain = AnimalBrain(l, kotlin.random.Random(9)); val tc = HashMap<String, Int>()
         for (i in 0 until 100) { tiredBrain.decide(BrainContext(i * 200f, Needs(12f, 70f, 20f), 300f, 0f, 690f, 390f, emptyList(), true, true, 20f)); tc[tiredBrain.lastChoice] = (tc[tiredBrain.lastChoice] ?: 0) + 1 }
         check("tired husky mostly sleeps or rests", (tc["sleep"] ?: 0) + (tc["rest"] ?: 0) > 40, tc.toString())
@@ -168,7 +169,7 @@ fun runEngineTests(args: Array<String>): Int {
     // ---- whole-screen life: bounds, coverage, no teleport, no hard cuts, moods
     run {
         val hh = Host(energy = 85f, happy = 70f, hunger = 30f)
-        val e5 = AnimalEngine(l, hh, 99); e5.place(300f)
+        val e5 = AnimalEngine(l, object : EngineHost by hh { override fun activity() = 1.2f }, 99); e5.place(300f)
         var minY = 1e9f; var maxY = -1e9f; var outside = 0; var jumps = 0; var cuts = 0; var lastFile = e5.pose.file
         var px = e5.x; var py = e5.y; val moods = HashSet<Mood>(); val choices = HashSet<String>()
         for (i in 0 until 60 * 60 * 12) {           // 12 simulated minutes at 60 fps
@@ -189,7 +190,7 @@ fun runEngineTests(args: Array<String>): Int {
         check("no teleporting (max step per frame < 1/4 window)", jumps == 0, "jumps=$jumps")
         check("every animation change is cross-faded (no hard cuts)", cuts == 0, "cuts=$cuts")
         check("moods change over time (calm/curious/playful/tired...)", moods.size >= 3, moods.toString())
-        check("hops between spots happen", "hop" in choices)
+        check("hops between spots happen", "hop" in choices || "bounce" in choices)
     }
     // ---- natural turning: the body turns 45 degrees at a time, and the view never changes mid-walk
     run {
@@ -246,7 +247,7 @@ fun runEngineTests(args: Array<String>): Int {
     }
 
     // ---- calm, natural pace: most of the time standing / resting, like a real dog
-    for ((name, act, maxMoving) in listOf(Triple("calm", 0.55f, 0.28f), Triple("normal", 1f, 0.45f))) {
+    for ((name, act, maxMoving) in listOf(Triple("calm", 0.6f, 0.42f), Triple("normal", 1.2f, 0.75f))) {
         val h = object : EngineHost by Host() { override fun activity() = act }
         val e = AnimalEngine(l, h, 31); e.place(300f)
         var moving = 0; var n = 0; var px = e.x; var py = e.y

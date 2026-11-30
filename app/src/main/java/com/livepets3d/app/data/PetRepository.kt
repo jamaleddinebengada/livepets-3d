@@ -116,7 +116,7 @@ class PetRepository(context: Context) {
     var activityLevel: Int
         get() = sp.getInt("activity", 1)
         set(v) = sp.edit().putInt("activity", v.coerceIn(0, 2)).apply()
-    val activityFactor get() = when (activityLevel) { 0 -> 0.55f; 2 -> 1.7f; else -> 1f }
+    val activityFactor get() = when (activityLevel) { 0 -> 0.6f; 2 -> 2.0f; else -> 1.2f }
 
     /** Volume of animal voices (barks, howls...), independent from effects and music. */
     var voiceVolume: Float

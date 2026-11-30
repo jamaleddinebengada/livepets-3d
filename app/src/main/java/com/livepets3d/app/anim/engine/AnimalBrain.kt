@@ -59,7 +59,7 @@ class Places(val bed: Spot, val bowl: Spot, val water: Spot, val toy: Spot, val 
             val other = if (left) maxX - win * 0.2f else minX + win * 0.2f
             val waterX = if (left) other - win * 0.75f else other + win * 0.75f
             val mid = (minX + maxX) / 2f
-            return Places(Spot(bedX, 0.04f), Spot(other, 0.06f), Spot(waterX.coerceIn(minX, maxX), 0.06f), Spot(mid, 0.22f), mid)
+            return Places(Spot(bedX, 0.04f), Spot(other, 0.06f), Spot(waterX.coerceIn(minX, maxX), 0.06f), Spot(mid, 0.45f), mid)
         }
     }
 }
@@ -120,11 +120,21 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
     }
 
     private fun moodWeight(name: String): Float = when (mood) {
-        Mood.PLAYFUL -> when (name) { "play" -> 2.2f; "zoomies" -> 1.8f; "hop", "jump" -> 1.6f; "happy" -> 1.3f; "rest", "sleep" -> 0.4f; else -> 1f }
+        Mood.PLAYFUL -> when (name) { "play" -> 2.2f; "fetch" -> 2f; "bounce" -> 2f; "zoomies" -> 1.8f; "hop", "jump" -> 1.6f; "happy" -> 1.3f; "rest", "sleep" -> 0.4f; else -> 1f }
         Mood.CURIOUS -> when (name) { "explore" -> 2.2f; "roam" -> 1.8f; "stroll" -> 1.5f; "idle" -> 1.4f; "vocal" -> 1.3f; "sleep" -> 0.3f; else -> 1f }
         Mood.HAPPY -> when (name) { "happy" -> 2.2f; "vocal" -> 1.4f; "wander" -> 1.2f; "play" -> 1.3f; "sad", "ask_food" -> 0.5f; else -> 1f }
         Mood.TIRED -> when (name) { "rest" -> 2f; "sleep" -> 2.2f; "zoomies", "hop", "jump", "climb", "play" -> 0.3f; else -> 1f }
         Mood.CALM -> 1f
+    }
+
+    /** Like real dogs, it walks a small circle on its bed before lying down (uses the 8 walking views). */
+    private fun circle(c: BrainContext, at: Spot): List<Step> {
+        val r = c.win * 0.32f; val rz = c.depthRate * 0.5f
+        val dir = if (rnd.nextBoolean()) 1 else -1
+        return (1..5).map { k ->
+            val a = Math.PI * 2 * k / 5 * dir
+            Step.Move((at.x + r * kotlin.math.sin(a).toFloat()).coerceIn(c.minX, c.maxX), (at.z + rz * (1 - kotlin.math.cos(a).toFloat())).coerceIn(0f, 1f))
+        } + Step.Move(at.x, at.z)
     }
 
     private fun pickZ(c: BrainContext, spread: Float) = (c.z + (rnd.nextFloat() * 2f - 1f) * spread).coerceIn(0f, 1f)
@@ -162,7 +172,7 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         }
         // a real dog spends most of its time standing, looking, resting: long calm pauses between moves
         val act = c.activity.coerceIn(0.3f, 2f)
-        val idleSec = { (4f + rnd.nextFloat() * 6f) / act }
+        val idleSec = { (2.5f + rnd.nextFloat() * 4.5f) / act }
         val A = act                      // multiplies active behaviours
         val Q = 1f / act                 // multiplies quiet behaviours
         val energyF = if (tired) 0.2f else if (sleepy) 0.6f else 1f
@@ -181,7 +191,8 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         opt("explore", 4f * p.explore * energyF * A, "walk") {
             cool("explore", t, 35f)
             val far = pickX(c, c.win * 1.5f, c.win * 3.5f)
-            val l = mutableListOf<Step>(Step.Move(far, pickZ(c, c.depthRate * 3f)), look())
+            // any height of the screen (a calm pet stays closer to where it is)
+            val l = mutableListOf<Step>(Step.Move(far, if (A >= 0.9f) rnd.nextFloat() else pickZ(c, c.depthRate * 2f)), look())
             if (lib.has(p.voice) && rnd.nextFloat() < 0.2f * p.vocal) l.add(Step.Pose(p.voice, cycles = 1, sound = p.voice))
             if (rnd.nextFloat() < 0.6f) { l.add(Step.Move(home.x + (rnd.nextFloat() - 0.5f) * c.win, home.z)); l.add(Step.Pose("idle", idleSec())) }
             l
@@ -235,13 +246,43 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
             val side = if (c.x - c.minX < c.maxX - c.x) c.minX else c.maxX      // the nearest wall
             listOf(Step.Move(side, c.z), Step.Climb())
         }
+        // ---- combined behaviours built from its real animations
+        // greets you: runs to the bottom of the screen, jumps with joy
+        opt("greet", 3f * A * A * (if (mood == Mood.HAPPY) 2f else 1f), "run", "jump") {
+            cool("greet", t, 70f)
+            val l = mutableListOf<Step>(Step.Move(pl.userX, 0f, "run"), Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1, fx = "heart"))
+            if (c.gravity) l.add(Step.Jump(0f, 0.35f))
+            l.add(Step.Pose("idle", 2f)); l
+        }
+        // fetch-like game: runs to its toy, plays with it, runs back to you
+        opt("fetch", 3f * p.play * energyF * A * A, "run", "play") {
+            cool("fetch", t, 80f)
+            listOf(Step.Move(pl.toy.x, pl.toy.z, "run"), Step.Pose("play", cycles = 1, fx = "note"), Step.Move(pl.userX, 0f, "run"),
+                Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1), Step.Pose("idle", 1.5f))
+        }
+        // playful bouncing: a few hops back and forth
+        if (c.gravity) opt("bounce", 2.5f * p.jump * energyF * A * A * (if (mood == Mood.PLAYFUL) 2f else 1f), "jump") {
+            cool("bounce", t, 60f)
+            val d = c.win * (0.45f + rnd.nextFloat() * 0.3f); val s0 = if (rnd.nextBoolean()) 1f else -1f
+            val x1 = (c.x + s0 * d).coerceIn(c.minX, c.maxX); val x2 = (x1 - s0 * d * 0.8f).coerceIn(c.minX, c.maxX)
+            listOf(Step.Hop(x1, c.z, 0.28f), Step.Pose("idle", 0.4f), Step.Hop(x2, c.z, 0.32f), Step.Pose("idle", 0.4f),
+                Step.Hop((x2 + s0 * d * 0.6f).coerceIn(c.minX, c.maxX), c.z, 0.25f), Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1))
+        }
+        // patrol: a long tour of its territory, then back home
+        opt("patrol", 2.5f * p.explore * energyF * A * A, "walk") {
+            cool("patrol", t, 120f)
+            val far = if (c.x - c.minX < c.maxX - c.x) c.maxX - c.win * 0.3f else c.minX + c.win * 0.3f
+            val up = if (A >= 0.9f) 0.5f + rnd.nextFloat() * 0.5f else (c.z + c.depthRate * 2f).coerceAtMost(1f)   // up the screen
+            listOf(Step.Move(far, c.z), look(), Step.Move(far, up), look(), Step.Move((c.minX + c.maxX) / 2f, up), Step.Pose("idle", 1.5f),
+                Step.Move(home.x, home.z), Step.Pose("idle", 2f))
+        }
         // rests and sleeps in its bed corner
         val restAction = if (lib.has("rest")) "rest" else if (lib.has("lie_down")) "lie_down" else null
         if (restAction != null) opt("rest", (if (sleepy) 16f else 7f) * p.rest * Q, "walk") {
-            cool("rest", t, 45f); listOf(Step.Move(pl.bed.x, pl.bed.z), Step.Pose(restAction, 12f + rnd.nextFloat() * 18f))
+            cool("rest", t, 45f); listOf(Step.Move(pl.bed.x, pl.bed.z)) + circle(c, pl.bed) + Step.Pose(restAction, 12f + rnd.nextFloat() * 18f)
         }
         opt("sleep", (if (tired) 60f else if (sleepy) 8f else 1f) * p.sleep, "sleep", "walk") {
-            cool("sleep", t, 90f); listOf(Step.Move(pl.bed.x, pl.bed.z), Step.Sleep(20f + rnd.nextFloat() * 25f))
+            cool("sleep", t, 90f); listOf(Step.Move(pl.bed.x, pl.bed.z)) + circle(c, pl.bed) + Step.Sleep(20f + rnd.nextFloat() * 25f)
         }
         // hungry: goes to its bowl and asks
         if (hungry && t - lastFoodRequest > 75f) opt("ask_food", 30f, "sad") {

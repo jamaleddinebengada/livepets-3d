@@ -1,4 +1,30 @@
-# LivePets animation engine (v0.12.0)
+# LivePets animation engine (v0.13.0)
+
+## v0.13.0 — more movement
+
+### Activity levels
+
+| Level | Factor | Time moving |
+|---|---|---|
+| Calm | 0.6 | about 37 % |
+| Normal (default, was 1.0) | 1.2 | about 64 % |
+| Lively | 2.0 | about 70 % |
+
+Pauses between moves are also shorter (2.5–7 s).
+
+### New combined behaviours
+These are built only from existing artwork:
+
+| Behaviour | What it does |
+|---|---|
+| greet | Runs to you and jumps with joy |
+| fetch | Runs to its toy, plays, runs back to you |
+| bounce | 3 playful hops back and forth |
+| patrol | A tour of its territory up the screen, then home |
+| circling | Walks a small circle on its bed before lying down or sleeping, like real dogs |
+
+### Exploring
+Explore and patrol reach any height of the screen again. The toy now sits mid-screen.
 
 ## v0.12.0 — movement that looks real
 
