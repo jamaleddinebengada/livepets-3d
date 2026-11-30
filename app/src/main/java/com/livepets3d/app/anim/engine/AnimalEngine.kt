@@ -177,7 +177,9 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
         if (mode == Mode.CLING || mode == Mode.CLIMB) { jumpOffWall(); return }
         if (mode == Mode.DRAG) return
         host.fx("heart", 3)
-        interrupt(listOf(Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1, sound = brain.profile.voice.takeIf { rnd.nextFloat() < 0.5f } ?: "bark")))
+        // a tap: wags its tail (or jumps for joy), sometimes barks/howls
+        val react = if (lib.has("tail_wag") && rnd.nextFloat() < 0.6f) "tail_wag" else if (lib.has("happy")) "happy" else "idle"
+        interrupt(listOf(Step.Pose(react, cycles = if (react == "tail_wag") 2 else 1, sound = brain.profile.voice.takeIf { rnd.nextFloat() < 0.5f } ?: "bark")))
         host.modify(dHappy = 3f)
     }
     fun doubleTap() {
@@ -238,7 +240,7 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
         }
         petted()
     }
-    private fun pettingAction() = if (lib.has("touch_reaction")) "touch_reaction" else if (lib.has("happy")) "happy" else "idle"
+    private fun pettingAction() = when { lib.has("touch_reaction") -> "touch_reaction"; lib.has("tail_wag") -> "tail_wag"; lib.has("happy") -> "happy"; else -> "idle" }
 
     fun dragStart() {
         mode = Mode.DRAG; wall = 0; queue.clear(); step = null; z = 0f

@@ -1,4 +1,19 @@
-# LivePets animation engine (v0.14.0)
+# LivePets animation engine (v0.15.0)
+
+## v0.15.0 — new movements created from the real artwork
+
+Three clips were generated from the real idle frames 0–4 (breathing ping-pong) with a 2D rig. The rig rotates the tail around its base and the head around the neck, using smooth weight masks. The tail may only sample pixels from the tail itself, so there are no artifacts. Tools: `tools/rig.py`, `tools/make_clips.py`.
+
+| Clip | What it shows |
+|---|---|
+| tail_wag | 4 wags in 1.12 s with a small head bob |
+| excited | Bigger, faster wag with head bobbing |
+| curious | Head tilt to one side, hold, small tilt the other way, tail sways |
+
+How they are used:
+- **tail_wag:** tap and petting reactions, the settled phase, and coming to you.
+- **curious:** looking around while exploring or settled.
+- **excited:** before fetching and when greeting you.
 
 ## v0.14.0 — natural rhythm (from the user's phone feedback)
 

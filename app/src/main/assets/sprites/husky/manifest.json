@@ -240,6 +240,24 @@
    "dir": "right",
    "loop": false,
    "_note": "starts facing right, passes the front view, ends facing left; mirrored for left->right"
+  },
+  "tail_wag": {
+   "file": "tail_wag",
+   "action": "tail_wag",
+   "dir": "right",
+   "_made": "real idle frames + animated tail (rig)"
+  },
+  "excited": {
+   "file": "excited",
+   "action": "excited",
+   "dir": "right",
+   "_made": "real idle frames + fast tail and head bob (rig)"
+  },
+  "curious": {
+   "file": "curious",
+   "action": "curious",
+   "dir": "right",
+   "_made": "real idle frames + head tilt (rig)"
   }
  }
 }

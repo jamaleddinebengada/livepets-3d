@@ -191,6 +191,8 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         if (settled && !tired && !(hungry && t - lastFoodRequest > 75f)) {
             // stays where it is: stands, looks around, lies down, howls, plays with its ball on the spot
             opt("stay", 30f, "idle") { listOf(Step.Pose("idle", 5f + rnd.nextFloat() * 7f)) }
+            opt("curious", 7f, "curious") { cool("curious", t, 15f); listOf(Step.Pose("curious", cycles = 1), Step.Pose("idle", 2f + rnd.nextFloat() * 3f)) }
+            opt("wag", 4f * (if (mood == Mood.HAPPY) 2.5f else 1f), "tail_wag") { cool("wag", t, 20f); listOf(Step.Pose("tail_wag", cycles = 2 + rnd.nextInt(3), fx = "heart")) }
             val lie = if (lib.has("rest")) "rest" else if (lib.has("lie_down")) "lie_down" else null
             if (lie != null) opt("lie_here", 10f, lie) { cool("lie_here", t, 25f); listOf(Step.Pose(lie, 10f + rnd.nextFloat() * 15f)) }
             opt("happy", 3f, "happy") { cool("happy", t, 25f); listOf(Step.Pose("happy", cycles = 2, fx = "heart")) }
@@ -202,7 +204,7 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         val home = pl.home
         val distHome = kotlin.math.abs(c.x - home.x) / c.win + kotlin.math.abs(c.z - home.z) / max(1e-3f, c.depthRate)
         // looks around / sniffs where it arrives (no dedicated sniff/look artwork yet: it stands and breathes)
-        val look = { Step.Pose("idle", 2f + rnd.nextFloat() * 3f) }
+        val look = { if (lib.has("curious") && rnd.nextFloat() < 0.6f) Step.Pose("curious", cycles = 1) else Step.Pose("idle", 2f + rnd.nextFloat() * 3f) }
 
         // short walk around its own area (a dog doesn't cross the whole screen without a reason)
         opt("wander", 12f * p.walk * (0.5f + 0.5f * A), "walk") {
@@ -225,8 +227,8 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         // comes to you (bottom of the screen) and stays there a moment
         opt("come_to_user", 3f * (if (mood == Mood.HAPPY) 2.5f else 1f), "walk") {
             cool("come_to_user", t, 60f)
-            listOf(Step.Move(pl.userX, 0f), Step.Pose("idle", 3f + rnd.nextFloat() * 4f),
-                Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1))
+            listOf(Step.Move(pl.userX, 0f), Step.Pose(if (lib.has("tail_wag")) "tail_wag" else "idle", cycles = 3),
+                Step.Pose("idle", 2f + rnd.nextFloat() * 3f))
         }
         opt("zoomies", 2f * p.run * energyF * A * A, "run") {
             cool("zoomies", t, 90f)
@@ -271,15 +273,15 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         // greets you: runs to the bottom of the screen, jumps with joy
         opt("greet", 3f * A * A * (if (mood == Mood.HAPPY) 2f else 1f), "run", "jump") {
             cool("greet", t, 70f)
-            val l = mutableListOf<Step>(Step.Move(pl.userX, 0f, "run"), Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1, fx = "heart"))
+            val l = mutableListOf<Step>(Step.Move(pl.userX, 0f, "run"), Step.Pose(if (lib.has("excited")) "excited" else if (lib.has("happy")) "happy" else "idle", cycles = 2, fx = "heart"))
             if (c.gravity) l.add(Step.Jump(0f, 0.35f))
             l.add(Step.Pose("idle", 2f)); l
         }
         // fetch-like game: runs to its toy, plays with it, runs back to you
         opt("fetch", 3f * p.play * energyF * A * A, "run", "play") {
             cool("fetch", t, 80f)
-            listOf(Step.Move(pl.toy.x, pl.toy.z, "run"), Step.Pose("play", cycles = 1, fx = "note"), Step.Move(pl.userX, 0f, "run"),
-                Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1), Step.Pose("idle", 1.5f))
+            listOf(Step.Pose(if (lib.has("excited")) "excited" else "idle", cycles = 1), Step.Move(pl.toy.x, pl.toy.z, "run"), Step.Pose("play", cycles = 1, fx = "note"), Step.Move(pl.userX, 0f, "run"),
+                Step.Pose(if (lib.has("tail_wag")) "tail_wag" else if (lib.has("happy")) "happy" else "idle", cycles = 2), Step.Pose("idle", 1.5f))
         }
         // playful bouncing: a few hops back and forth
         if (c.gravity) opt("bounce", 2.5f * p.jump * energyF * A * A * (if (mood == Mood.PLAYFUL) 2f else 1f), "jump") {
