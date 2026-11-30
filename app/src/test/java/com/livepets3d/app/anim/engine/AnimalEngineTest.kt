@@ -162,15 +162,15 @@ fun runEngineTests(args: Array<String>): Int {
         check("landing frames play after a fall", e4.pose.file == "jump" && e4.pose.frame in l.clips.first { it.action == "jump" }.phases["land"]!!, "frame=${e4.pose.frame}")
         e4.nap(); repeat(120) { e4.update(dt) }
         check("nap -> sleeping in bed clip", e4.mode == AnimalEngine.Mode.SLEEP && e4.pose.file == "sleep")
-        e4.tap(); repeat(3) { e4.update(dt) }
-        check("tap wakes it with a soft cross-fade", e4.mode == AnimalEngine.Mode.GROUND && e4.pose.blend < 1f)
+        e4.tap(); repeat(6) { e4.update(dt) }
+        check("tap wakes it (sleep -> idle without a double image)", e4.mode == AnimalEngine.Mode.GROUND && e4.pose.file != "sleep" && e4.pose.blend >= 1f)
     }
 
     // ---- whole-screen life: bounds, coverage, no teleport, no hard cuts, moods
     run {
         val hh = Host(energy = 85f, happy = 70f, hunger = 30f)
         val e5 = AnimalEngine(l, object : EngineHost by hh { override fun activity() = 1.2f }, 99); e5.place(300f)
-        var minY = 1e9f; var maxY = -1e9f; var outside = 0; var jumps = 0; var cuts = 0; var lastFile = e5.pose.file
+        var minY = 1e9f; var maxY = -1e9f; var outside = 0; var jumps = 0; var cuts = 0; var lastFile = e5.pose.file; var blendFrames = 0; var blendRun = 0
         var px = e5.x; var py = e5.y; val moods = HashSet<Mood>(); val choices = HashSet<String>()
         for (i in 0 until 60 * 60 * 12) {           // 12 simulated minutes at 60 fps
             e5.update(dt)
@@ -178,7 +178,14 @@ fun runEngineTests(args: Array<String>): Int {
             if (e5.mode == AnimalEngine.Mode.GROUND) { minY = minOf(minY, e5.y); maxY = maxOf(maxY, e5.y) }
             if (e5.x < hh.minX() - 0.5f || e5.x > hh.maxX() + 0.5f || e5.y < hh.topY() - 1f || e5.y > hh.groundY() + 0.5f) outside++
             if (hypot(e5.x - px, e5.y - py) > 390f * 0.25f) jumps++        // more than a quarter window in one frame
-            if (p.file != lastFile && p.blend >= 1f) cuts++
+            // no "two dogs": a blend never lasts more than 80 ms and never mixes two different views
+            if (p.blend < 1f && p.prevFile.isNotEmpty()) {
+                blendFrames++
+                val pv = l.clips.first { it.file == p.prevFile }; val cv = l.clips.first { it.file == p.file }
+                val pd = if (p.prevMirror) pv.dir.mirrored() else pv.dir; val cd = if (p.mirror) cv.dir.mirrored() else cv.dir
+                if (pd != cd) cuts++
+            } else blendRun = 0
+            if (p.blend < 1f) { blendRun++; if (blendRun > 6) cuts++ }
             lastFile = p.file; px = e5.x; py = e5.y
             moods.add(e5.brain.mood); choices.add(e5.brain.lastChoice)
             if (i % 600 == 0) hh.energy = (hh.energy - 1.2f).coerceAtLeast(10f)
@@ -188,7 +195,7 @@ fun runEngineTests(args: Array<String>): Int {
         check("explores the whole screen height, not just the bottom", cover > 0.5f, "%.0f%%".format(cover * 100))
         check("never leaves the visible area", outside == 0, "frames outside=$outside")
         check("no teleporting (max step per frame < 1/4 window)", jumps == 0, "jumps=$jumps")
-        check("every animation change is cross-faded (no hard cuts)", cuts == 0, "cuts=$cuts")
+        check("no double image: blends only between same-view clips and at most 80 ms", cuts == 0, "violations=$cuts blendFrames=$blendFrames")
         check("moods change over time (calm/curious/playful/tired...)", moods.size >= 3, moods.toString())
         check("hops between spots happen", "hop" in choices || "bounce" in choices)
     }

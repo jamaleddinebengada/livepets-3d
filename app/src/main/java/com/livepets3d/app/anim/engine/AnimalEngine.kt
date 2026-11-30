@@ -131,10 +131,17 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
         if (r == null) return
         val same = cur?.clip === r.clip && cur?.mirror == r.mirror
         if (same) return
-        if (cur != null) {
+        val old = cur
+        if (old != null) {
             pose.prevFile = pose.file; pose.prevFrame = pose.frame; pose.prevMirror = pose.mirror
-            fadeT = if (fade <= 0f) 1f else 0f
-            fadeDur = fade
+            // Seen on a real phone: blending two different poses shows two see-through dogs.
+            // So only a very short blend between clips seen from the SAME side (smooths the switch),
+            // and a clean cut whenever the view changes (side -> 3/4 -> back, turns, mirrored...).
+            val oldView = if (old.mirror) old.clip.dir.mirrored() else old.clip.dir
+            val newView = if (r.mirror) r.clip.dir.mirrored() else r.clip.dir
+            val f = if (oldView == newView && old.clip.action != "turn" && r.clip.action != "turn") min(fade, MAX_FADE) else 0f
+            fadeT = if (f <= 0f) 1f else 0f
+            fadeDur = max(f, 1e-3f)
         }
         cur = r
         if (!keepTime) { clipMs = 0f; cyclesDone = 0 }
@@ -664,6 +671,8 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
 
     companion object {
         const val TURN_TIME = 0.32f
+        /** Longest cross-fade allowed (longer blends read as a double image on the phone). */
+        const val MAX_FADE = 0.08f
         /** Time to turn the body 45 degrees (one in-between view). */
         const val PIVOT_STEP = 0.2f
         const val FAR_SHRINK = 0.22f
