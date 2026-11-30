@@ -94,6 +94,9 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
     var lastChoice: String = ""; private set
     private var lastFoodRequest = -999f
     var mood = Mood.CALM; private set
+    /** true while the animal is in its "stay in one place" part of the rhythm. */
+    var settled = true; private set
+    private var phaseEnd = 20f + rnd.nextFloat() * 20f
     private var happyUntil = -1f; private var playfulUntil = -1f; private var curiousUntil = -1f
 
     /** Something happened to the animal (petted, fed, played) - colours its mood for a while. */
@@ -178,6 +181,24 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         val energyF = if (tired) 0.2f else if (sleepy) 0.6f else 1f
 
         val pl = c.places
+
+        // ---- daily rhythm: ~1 minute settled in one place, then ~1 minute of moving around, and so on
+        if (t >= phaseEnd) {
+            settled = !settled
+            val base = if (settled) 60f * (1.2f / act) else 60f * (act / 1.2f)
+            phaseEnd = t + (base * (0.8f + rnd.nextFloat() * 0.4f)).coerceIn(30f, 110f)
+        }
+        if (settled && !tired && !(hungry && t - lastFoodRequest > 75f)) {
+            // stays where it is: stands, looks around, lies down, howls, plays with its ball on the spot
+            opt("stay", 30f, "idle") { listOf(Step.Pose("idle", 5f + rnd.nextFloat() * 7f)) }
+            val lie = if (lib.has("rest")) "rest" else if (lib.has("lie_down")) "lie_down" else null
+            if (lie != null) opt("lie_here", 10f, lie) { cool("lie_here", t, 25f); listOf(Step.Pose(lie, 10f + rnd.nextFloat() * 15f)) }
+            opt("happy", 3f, "happy") { cool("happy", t, 25f); listOf(Step.Pose("happy", cycles = 2, fx = "heart")) }
+            opt("vocal", 2f * p.vocal, p.voice) { cool("vocal", t, 150f); listOf(Step.Pose(p.voice, cycles = 1, sound = p.voice)) }
+            opt("play_here", 2.5f * p.play, "play") { cool("play_here", t, 40f); listOf(Step.Pose("play", cycles = 2, fx = "note")) }
+            if (sad) opt("sad", 8f, "sad") { cool("sad", t, 30f); listOf(Step.Pose("sad", cycles = 2, sound = "whine")) }
+            return pickOption(opts)
+        }
         val home = pl.home
         val distHome = kotlin.math.abs(c.x - home.x) / c.win + kotlin.math.abs(c.z - home.z) / max(1e-3f, c.depthRate)
         // looks around / sniffs where it arrives (no dedicated sniff/look artwork yet: it stands and breathes)
@@ -294,6 +315,10 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         }
 
         if (tired) for (i in opts.indices) { val o = opts[i]; if (o.first !in CALM) opts[i] = Triple(o.first, o.second * 0.2f, o.third) }
+        return pickOption(opts)
+    }
+
+    private fun pickOption(opts: List<Triple<String, Float, () -> List<Step>>>): List<Step> {
         if (opts.isEmpty()) return listOf(Step.Pose("idle", 2f))
         val total = opts.sumOf { it.second.toDouble() }.toFloat()
         var r = rnd.nextFloat() * total

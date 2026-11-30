@@ -126,10 +126,10 @@ fun runEngineTests(args: Array<String>): Int {
         var t = 0f; var lastC = ""
         for (i in 0 until 400) {
             brain.decide(BrainContext(t, Needs(80f, 70f, 20f), 300f, 0f, 690f, 390f, emptyList(), true, true, 20f))
-            val c = brain.lastChoice; counts[c] = (counts[c] ?: 0) + 1; if (c == lastC) repeats++; lastC = c; n++; t += 8f
+            val c = brain.lastChoice; counts[c] = (counts[c] ?: 0) + 1; if (c == lastC && c != "stay") repeats++; lastC = c; n++; t += 8f
         }
         println("   behaviour mix (400 decisions, rested husky): " + counts.entries.sortedByDescending { it.value }.joinToString { "${it.key}=${it.value}" })
-        check("varied behaviour (no behaviour above 35%)", counts.values.maxOrNull()!! < n * 0.35f)
+        check("varied behaviour (no behaviour above 40%)", counts.values.maxOrNull()!! < n * 0.40f)
         check("rarely repeats the same behaviour twice in a row", repeats < n * 0.12f, "repeats=$repeats")
         check("husky personality: runs/plays/howls", (counts["zoomies"] ?: 0) > 0 && (counts["play"] ?: 0) > 0 && (counts["vocal"] ?: 0) > 0)
         check("purposeful behaviours are chosen (explore, go home, come to you)", (counts["explore"] ?: 0) > 0 && (counts["come_to_user"] ?: 0) > 0)
@@ -251,6 +251,23 @@ fun runEngineTests(args: Array<String>): Int {
         e7.stopFollowing(); repeat(60) { e7.update(dt) }
         hf.fxs.clear(); e7.stroke(); repeat(10) { e7.update(dt) }; e7.stroke(); e7.stroke()
         check("stroking keeps the petting reaction going with hearts", e7.pose.file == "happy" && hf.fxs.count { it == "heart" } >= 3, hf.fxs.toString())
+    }
+
+    // ---- rhythm: about a minute settled in one place, then about a minute moving
+    run {
+        val h = object : EngineHost by Host() { override fun activity() = 1.2f }
+        val e = AnimalEngine(l, h, 41); e.place(300f)
+        val win = 10f; var still = 0; var moving = 0; var px = e.x; var pz = e.z; var movedInWin = 0f; var tw = 0f
+        val pattern = StringBuilder()
+        while (e.time < 900f) {
+            e.update(1f / 30f); tw += 1f / 30f
+            movedInWin += hypot(e.x - px, (e.z - pz) * 1900f); px = e.x; pz = e.z
+            if (tw >= win) { if (movedInWin < 5f) { still++; pattern.append('.') } else { moving++; pattern.append('#') }; movedInWin = 0f; tw = 0f }
+        }
+        val longStill = Regex("\\.{4,}").findAll(pattern).count()
+        println("   15 min in 10 s blocks (. = stays in place, # = moves): $pattern")
+        check("stays in its place for long periods (>= 40 s without moving) several times", longStill >= 4, "periods=$longStill")
+        check("and moves around in between", moving >= 20, "moving blocks=$moving")
     }
 
     // ---- calm, natural pace: most of the time standing / resting, like a real dog

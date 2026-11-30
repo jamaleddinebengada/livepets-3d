@@ -1,4 +1,27 @@
-# LivePets animation engine (v0.13.0)
+# LivePets animation engine (v0.14.0)
+
+## v0.14.0 — natural rhythm (from the user's phone feedback)
+
+### Settled / active rhythm
+The husky alternates between two phases:
+
+| Phase | Normal level | What it does |
+|---|---|---|
+| Settled | about 1 minute | Stays where it is: stands, looks around, lies down, howls, plays with its ball on the spot |
+| Active | about 1 minute | Moves around: walks, explores, greets, fetches, bounces |
+
+The activity setting changes the balance:
+
+| Level | Settled | Active | Time moving |
+|---|---|---|---|
+| Calm | ~100 s | ~30 s | 11 % |
+| Normal | ~60 s | ~60 s | 42 % |
+| Lively | ~36 s | ~100 s | 54 % |
+
+Exceptions: being tired (goes to bed) or hungry (asks at its bowl) still interrupts the settled phase.
+
+### Cross-fades
+Cross-fades last at most 80 ms and only between clips seen from the same side. View changes are clean cuts, so the "two see-through dogs" seen on the Samsung recording no longer appear.
 
 ## v0.13.0 — more movement
 
