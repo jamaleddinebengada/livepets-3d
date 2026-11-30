@@ -44,13 +44,15 @@ class ClipInfo(
     val loop: Boolean,
     /** Ground speed in sprite pixels per second at playback rate 1 (keeps paws planted). */
     val groundSpeed: Float,
-    /** Depth units (0 = near, 1 = far) per second at playback rate 1, for front/back walks. */
+    /** Legacy depth speed (units per second); superseded by [depthPx]. */
     val depthSpeed: Float,
     val gait: String,
     /** Named frame ranges, e.g. jump: takeoff / air / land. */
     val phases: Map<String, IntRange>,
     /** Frames on which a paw touches the ground (footstep sound sync). */
     val steps: IntArray,
+    /** Up/down screen speed in sprite px/s at rate 1 (front/back and 3/4 views; in-place art, so kept gentle). */
+    val depthPx: Float = 0f,
 ) {
     val durationMs get() = frames * frameMs
 }
@@ -179,6 +181,7 @@ class ClipLibrary(val animal: String, val clips: List<ClipInfo>, val bodyLengthP
                     gait = c["gait"] as? String ?: "walk",
                     phases = phases,
                     steps = (c["steps"] as? List<*>)?.map { (it as Number).toInt() }?.toIntArray() ?: IntArray(0),
+                    depthPx = ((c["depthPx"] ?: 0) as Number).toFloat(),
                 ))
             }
             return ClipLibrary(

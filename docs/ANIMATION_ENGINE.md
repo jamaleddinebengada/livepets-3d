@@ -1,4 +1,45 @@
-# LivePets animation engine (v0.11.0)
+# LivePets animation engine (v0.12.0)
+
+## v0.12.0 — movement that looks real
+
+### Measured strides
+Paw speeds are now measured, not estimated. For each clip, the speed chosen is the one that keeps the ground-contact paws of consecutive frames on top of each other.
+
+| Clip | New speed (px/s) | Old estimate (px/s) | Note |
+|---|---|---|---|
+| walk_right_2 | 213 | 150 | |
+| walk_right_3 | 156 | 135 | |
+| walk_left | 125 | 120 | |
+| front-right 3/4 | 49 / 166 | 88 / 95 | two clips |
+| back-right 3/4 | 70 / 31 | 85 / 85 | two clips |
+| walk (16 frames) | — | — | a walk-in-place (7 px/s), no longer used for travelling |
+
+### Straight walks with one view
+- A walk is a straight line done with a single view, so the picture never switches mid-walk.
+- Speed along the line keeps the paws planted.
+- If a finger-follow target changes direction, the change must last 0.25 s before the dog turns (no jitter).
+
+### Body turning
+- The body turns 45° at a time through the in-between views (side → 3/4 → back…), 0.2 s per step.
+- Left ↔ right uses the real turn animation.
+- A half turn goes through the front view.
+- The body turns back to the side before standing still.
+
+### Places
+Bed (home) in one bottom corner, bowl and water in the other, toy in the middle, and "you" at the bottom centre. The dog:
+- rests and sleeps in its bed;
+- drinks at its water;
+- goes to its bowl and asks for food when hungry;
+- runs to the bowl when fed;
+- plays at its toy;
+- explores a spot, sniffs, looks around, then usually comes home;
+- returns home when it has wandered off;
+- sometimes comes to you.
+
+### Smoothness
+- **In-between frames.** Every clip got optical-flow in-between frames (12 → 24 frames, 20–25 fps). An in-between frame is kept only when its two source frames agree (colour error < 12, alpha mismatch < 8 %); otherwise the frame is held, so there is no ghosting.
+- **Sub-pixel drawing.** The overlay window moves in whole pixels and the drawing adds the sub-pixel remainder, so slow walks glide instead of stepping.
+
 
 ## v0.11.0 — Advanced living pet behaviour
 

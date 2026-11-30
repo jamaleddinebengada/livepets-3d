@@ -1,5 +1,6 @@
 package com.livepets3d.app.anim.engine
 
+import kotlin.math.max
 import kotlin.random.Random
 
 /** Species personality: how much an animal likes each kind of behaviour (1 = neutral). */
@@ -42,7 +43,26 @@ class BrainContext(
     val z: Float = 0f, val depthRate: Float = 1f,
     /** User setting: 0.5 calm, 1 normal, 1.7 lively. Scales how often the animal does active things. */
     val activity: Float = 1f,
+    /** The animal's own places on the screen. */
+    val places: Places = Places.around(restX, z, minX, maxX, win),
 )
+
+class Spot(val x: Float, val z: Float)
+
+/** Fixed places that give the animal reasons to move: its bed (home), bowl, water and toy. */
+class Places(val bed: Spot, val bowl: Spot, val water: Spot, val toy: Spot, val userX: Float) {
+    val home get() = bed
+    companion object {
+        /** Bed in one bottom corner, bowl + water in the other, toy in between, "you" at the bottom centre. */
+        fun around(bedX: Float, z: Float, minX: Float, maxX: Float, win: Float): Places {
+            val left = bedX - minX < maxX - bedX
+            val other = if (left) maxX - win * 0.2f else minX + win * 0.2f
+            val waterX = if (left) other - win * 0.75f else other + win * 0.75f
+            val mid = (minX + maxX) / 2f
+            return Places(Spot(bedX, 0.04f), Spot(other, 0.06f), Spot(waterX.coerceIn(minX, maxX), 0.06f), Spot(mid, 0.22f), mid)
+        }
+    }
+}
 
 /** Behaviour state shown by the animal; changes the weights of everything it does. */
 enum class Mood { CALM, HAPPY, CURIOUS, TIRED, PLAYFUL }
@@ -57,6 +77,8 @@ sealed class Step {
     class Hop(val x: Float, val z: Float, val height: Float) : Step()
     class Climb : Step()
     class Face(val dir: Int) : Step()
+    /** Turn the body in place to a heading (through the in-between views). */
+    class Turn(val dir: Dir) : Step()
     class Call(val f: () -> Unit) : Step()
 }
 
@@ -145,68 +167,85 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
         val Q = 1f / act                 // multiplies quiet behaviours
         val energyF = if (tired) 0.2f else if (sleepy) 0.6f else 1f
 
-        opt("wander", 14f * p.walk * (0.5f + 0.5f * A), "walk") {
-            listOf(Step.Move(pickX(c, c.win * 0.5f, c.win * 2f), pickZ(c, c.depthRate * 2.5f)), Step.Pose("idle", idleSec()))
+        val pl = c.places
+        val home = pl.home
+        val distHome = kotlin.math.abs(c.x - home.x) / c.win + kotlin.math.abs(c.z - home.z) / max(1e-3f, c.depthRate)
+        // looks around / sniffs where it arrives (no dedicated sniff/look artwork yet: it stands and breathes)
+        val look = { Step.Pose("idle", 2f + rnd.nextFloat() * 3f) }
+
+        // short walk around its own area (a dog doesn't cross the whole screen without a reason)
+        opt("wander", 12f * p.walk * (0.5f + 0.5f * A), "walk") {
+            listOf(Step.Move(pickX(c, c.win * 0.4f, c.win * 1.3f), pickZ(c, c.depthRate * 1.5f)), Step.Pose("idle", idleSec()))
         }
+        // goes to check a spot further away, sniffs, looks around, then usually comes back home
         opt("explore", 4f * p.explore * energyF * A, "walk") {
-            cool("explore", t, 25f)
-            val far = pickX(c, c.win * 1.2f, c.win * 3f)
-            val l = mutableListOf<Step>(Step.Move(far, pickZ(c, c.depthRate * 3f)), Step.Pose("idle", 1.2f + rnd.nextFloat() * 1.5f))
-            if (lib.has(p.voice) && rnd.nextFloat() < 0.25f * p.vocal) l.add(Step.Pose(p.voice, cycles = 1, sound = p.voice))
+            cool("explore", t, 35f)
+            val far = pickX(c, c.win * 1.5f, c.win * 3.5f)
+            val l = mutableListOf<Step>(Step.Move(far, pickZ(c, c.depthRate * 3f)), look())
+            if (lib.has(p.voice) && rnd.nextFloat() < 0.2f * p.vocal) l.add(Step.Pose(p.voice, cycles = 1, sound = p.voice))
+            if (rnd.nextFloat() < 0.6f) { l.add(Step.Move(home.x + (rnd.nextFloat() - 0.5f) * c.win, home.z)); l.add(Step.Pose("idle", idleSec())) }
             l
         }
-        opt("zoomies", 2.5f * p.run * energyF * A * A, "run") {
-            cool("zoomies", t, 75f)
+        // back to its own corner when it has wandered off
+        opt("go_home", (distHome - 1.5f).coerceIn(0f, 4f) * 4f, "walk") {
+            listOf(Step.Move(home.x, home.z), Step.Pose("idle", idleSec()))
+        }
+        // comes to you (bottom of the screen) and stays there a moment
+        opt("come_to_user", 3f * (if (mood == Mood.HAPPY) 2.5f else 1f), "walk") {
+            cool("come_to_user", t, 60f)
+            listOf(Step.Move(pl.userX, 0f), Step.Pose("idle", 3f + rnd.nextFloat() * 4f),
+                Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1))
+        }
+        opt("zoomies", 2f * p.run * energyF * A * A, "run") {
+            cool("zoomies", t, 90f)
             val a = pickX(c, c.win * 2f)
             listOf(Step.Move(a, c.z, "run"), Step.Move(pickX(c.copyAt(a), c.win * 1.2f), c.z, "run"),
                 Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1, sound = "pant"))
         }
         if (lib.resolve("walk", Dir.N) != null && lib.resolve("walk", Dir.S) != null)
-            opt("stroll", 4f * p.stroll, "walk") {
-                cool("stroll", t, 40f)
+            opt("stroll", 3f * p.stroll, "walk") {
+                cool("stroll", t, 50f)
                 val back = (c.z + (1f + rnd.nextFloat() * 1.5f) * c.depthRate).coerceAtMost(1f)
                 val gait = if (rnd.nextFloat() < 0.4f * p.run && lib.resolve("run", Dir.S) != null) "run" else "walk"
-                listOf(Step.Move(c.x, back), Step.Pose("idle", 0.6f + rnd.nextFloat()), Step.Move(c.x, c.z, gait),
-                    Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1))
-            }
-        if (lib.resolve("walk", Dir.NE)?.clip?.dir?.let { !it.horizontal && !it.depth } == true)
-            opt("roam", 3.5f * p.explore * A, "walk") {
-                // diagonal walk into the scene and back out somewhere else (uses the 3/4 views)
-                cool("roam", t, 30f)
-                val a = pickX(c, c.win * 0.8f, c.win * 2.5f); val depth = pickZ(c, c.depthRate * 3f)
-                listOf(Step.Move(a, depth), Step.Pose("idle", 0.8f + rnd.nextFloat()), Step.Move(pickX(c.copyAt(a), c.win * 0.6f), pickZ(c, 0.15f)), Step.Pose("idle", 1f + rnd.nextFloat()))
+                listOf(Step.Move(c.x, back), look(), Step.Move(c.x, c.z, gait), Step.Pose("idle", idleSec()))
             }
         opt("idle", 30f * p.idle * Q, "idle") { listOf(Step.Pose("idle", idleSec())) }
+        // plays where its toy is
         opt("play", (if (bored) 10f else 4f) * p.play * energyF * A, "play") {
-            cool("play", t, 50f); listOf(Step.Pose("play", cycles = 2, fx = "note"), Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1))
+            cool("play", t, 60f)
+            listOf(Step.Move(pl.toy.x, pl.toy.z), Step.Pose("play", cycles = 2, fx = "note"), Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1))
         }
-        opt("happy", 2.5f * (n.happiness / 60f).coerceIn(0.3f, 1.5f), "happy") { cool("happy", t, 10f); listOf(Step.Pose("happy", cycles = 2, fx = "heart")) }
-        opt("vocal", 2.5f * p.vocal, p.voice) { cool("vocal", t, 120f); listOf(Step.Pose(p.voice, cycles = 1, sound = p.voice)) }
-        opt("drink", 2.5f * p.drink, "drink") { cool("drink", t, 120f); listOf(Step.Pose("drink", cycles = 2, sound = "drink")) }
-        if (c.gravity) opt("jump", 1.5f * p.jump * energyF * A, "jump") {
-            cool("jump", t, 45f); listOf(Step.Jump(0.5f + rnd.nextFloat() * 0.6f, 0.35f + rnd.nextFloat() * 0.25f), Step.Pose("idle", 1f))
+        opt("happy", 2f * (n.happiness / 60f).coerceIn(0.3f, 1.5f), "happy") { cool("happy", t, 20f); listOf(Step.Pose("happy", cycles = 2, fx = "heart")) }
+        opt("vocal", 2f * p.vocal, p.voice) { cool("vocal", t, 150f); listOf(Step.Pose(p.voice, cycles = 1, sound = p.voice)) }
+        // drinks at its water bowl, more often after running or playing
+        opt("drink", 2.5f * p.drink * (if (n.energy < 60f) 1.5f else 1f), "drink") {
+            cool("drink", t, 150f); listOf(Step.Move(pl.water.x, pl.water.z), Step.Pose("drink", cycles = 2, sound = "drink"), Step.Pose("idle", 1.5f))
         }
-        if (c.gravity) opt("hop", 2f * p.jump * energyF * A, "jump") {
-            // jump to another spot nearby (up or down the screen, left or right)
-            cool("hop", t, 40f)
+        if (c.gravity) opt("jump", 1f * p.jump * energyF * A, "jump") {
+            cool("jump", t, 60f); listOf(Step.Jump(0.4f + rnd.nextFloat() * 0.5f, 0.3f + rnd.nextFloat() * 0.2f), Step.Pose("idle", 1.5f))
+        }
+        if (c.gravity) opt("hop", 1.5f * p.jump * energyF * A, "jump") {
+            cool("hop", t, 50f)
             val dx = (0.5f + rnd.nextFloat() * 0.6f) * c.win * (if (rnd.nextBoolean()) 1 else -1)
             val tx = (c.x + dx).coerceIn(c.minX, c.maxX)
-            listOf(Step.Hop(tx, pickZ(c, 0.1f), 0.3f + rnd.nextFloat() * 0.3f), Step.Pose("idle", 0.8f + rnd.nextFloat()))
+            listOf(Step.Hop(tx, pickZ(c, 0.1f), 0.3f + rnd.nextFloat() * 0.25f), Step.Pose("idle", 1.5f + rnd.nextFloat()))
         }
-        if (c.canClimb) opt("climb", 1.2f * p.climb * energyF * A, "climb", "run") {
-            cool("climb", t, 150f)
-            val side = if (rnd.nextBoolean()) c.minX else c.maxX
-            listOf(Step.Move(side, c.z, "run"), Step.Climb())
+        if (c.canClimb) opt("climb", 0.8f * p.climb * energyF * A, "climb", "run") {
+            cool("climb", t, 180f)
+            val side = if (c.x - c.minX < c.maxX - c.x) c.minX else c.maxX      // the nearest wall
+            listOf(Step.Move(side, c.z), Step.Climb())
         }
+        // rests and sleeps in its bed corner
         val restAction = if (lib.has("rest")) "rest" else if (lib.has("lie_down")) "lie_down" else null
         if (restAction != null) opt("rest", (if (sleepy) 16f else 7f) * p.rest * Q, "walk") {
-            cool("rest", t, 40f); listOf(Step.Move(pickX(c, 0f, c.win * 1.5f), c.z), Step.Pose(restAction, 12f + rnd.nextFloat() * 18f))
+            cool("rest", t, 45f); listOf(Step.Move(pl.bed.x, pl.bed.z), Step.Pose(restAction, 12f + rnd.nextFloat() * 18f))
         }
         opt("sleep", (if (tired) 60f else if (sleepy) 8f else 1f) * p.sleep, "sleep", "walk") {
-            cool("sleep", t, 90f); listOf(Step.Move(c.restX, c.z), Step.Sleep(15f + rnd.nextFloat() * 20f))
+            cool("sleep", t, 90f); listOf(Step.Move(pl.bed.x, pl.bed.z), Step.Sleep(20f + rnd.nextFloat() * 25f))
         }
+        // hungry: goes to its bowl and asks
         if (hungry && t - lastFoodRequest > 75f) opt("ask_food", 30f, "sad") {
-            lastFoodRequest = t; listOf(Step.Pose("sad", cycles = 2, sound = "whine", fx = "food"))
+            lastFoodRequest = t; listOf(Step.Move(pl.bowl.x, pl.bowl.z), Step.Pose("sad", cycles = 2, sound = "whine", fx = "food"))
         }
         if (sad) opt("sad", 12f, "sad") { cool("sad", t, 30f); listOf(Step.Pose("sad", cycles = 2, sound = "whine")) }
         for ((action, w) in p.signature) if (action != p.voice) opt("sig_$action", 6f * w, action) {
@@ -226,5 +265,5 @@ class AnimalBrain(private val lib: ClipLibrary, private val rnd: Random) {
 
     companion object { private val CALM = setOf("sleep", "rest", "ask_food", "sad", "idle") }
 
-    private fun BrainContext.copyAt(nx: Float) = BrainContext(time, needs, nx, minX, maxX, win, others, canClimb, gravity, restX, z, depthRate)
+    private fun BrainContext.copyAt(nx: Float) = BrainContext(time, needs, nx, minX, maxX, win, others, canClimb, gravity, restX, z, depthRate, activity, places)
 }

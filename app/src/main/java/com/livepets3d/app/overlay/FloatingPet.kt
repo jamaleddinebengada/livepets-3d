@@ -255,7 +255,7 @@ class FloatingPet(
 
     private fun push() {
         if (!attached) return
-        lp.x = x.toInt(); lp.y = y.toInt()
+        lp.x = kotlin.math.floor(x).toInt(); lp.y = kotlin.math.floor(y).toInt()
         try { wm.updateViewLayout(root, lp) } catch (_: Exception) {}
     }
 
@@ -421,8 +421,11 @@ class FloatingPet(
             x = e.x; y = e.y; ctl.pose = e.pose
             fx.facing = if (e.wall != 0) 0f else e.facing.toFloat()
             fx.footFrac = ctl.footFrac; fx.headFrac = ctl.headFrac
+            // the window moves in whole pixels; the remainder is drawn inside it, so slow walks glide instead of stepping
+            val wx = kotlin.math.floor(x).toInt(); val wy = kotlin.math.floor(y).toInt()
+            e.pose.subX = x - wx; e.pose.subY = y - wy
             spriteView?.poseChanged()
-            if (x.toInt() != lp.x || y.toInt() != lp.y) push()   // no window relayout while standing still
+            if (wx != lp.x || wy != lp.y) { lp.x = wx; lp.y = wy; if (attached) try { wm.updateViewLayout(root, lp) } catch (_: Exception) {} }
             return
         }
         val g = 2600f * density
@@ -528,7 +531,7 @@ class FloatingPet(
 
     // ================================================================== interactions (also used by the quick menu)
     fun feed() {
-        engine?.let { it.feed(); sound.play("crunch", 0.5f); repo.addXp(species, 6); repo.bumpQuest(Quest.FEED); return }
+        engine?.let { it.feed(); repo.addXp(species, 6); repo.bumpQuest(Quest.FEED); return }
         if (wall != 0) jumpOffWall()
         ctl.facing = 0f
         fx.showBowl = spritePack?.has("eat") != true

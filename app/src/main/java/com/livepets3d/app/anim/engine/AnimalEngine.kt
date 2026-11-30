@@ -42,6 +42,8 @@ class RenderPose {
     var shadow = 1f
     var action = "idle"
     var dir = Dir.E
+    /** Sub-pixel remainder of the window position (windows move in whole pixels; the drawing doesn't). */
+    var subX = 0f; var subY = 0f
 }
 
 /**
@@ -94,7 +96,6 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
     private var stepT = 0f
     // move state
     private var v = 0f
-    private var turnT = -1f
     private var moveClip: Resolved? = null
     private var variant = 0
     // jump state
@@ -115,7 +116,7 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
     fun groundYAt(zz: Float = z) = host.groundY() - zz * lift()
 
     fun currentAction(): String = (step as? Step.Pose)?.action ?: when (step) {
-        is Step.Move -> "move"; is Step.Sleep -> "sleep"; is Step.Jump, is Step.Hop -> "jump"; is Step.Climb -> "climb"; else -> pose.action
+        is Step.Move, is Step.Turn -> "move"; is Step.Sleep -> "sleep"; is Step.Jump, is Step.Hop -> "jump"; is Step.Climb -> "climb"; else -> pose.action
     }
     fun stepName(): String = step?.javaClass?.simpleName ?: "none"
 
@@ -189,8 +190,11 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
     fun feed() {
         if (mode == Mode.CLIMB || mode == Mode.CLING) jumpOffWall()
         if (mode == Mode.SLEEP) wake()
-        host.fx("crumb", 6); host.modify(dHappy = 6f, dHunger = -35f); brain.onEvent("fed", time)
-        interrupt(listOf(Step.Pose(if (lib.has("eat")) "eat" else "idle", cycles = 2, sound = "eat"),
+        host.modify(dHappy = 6f, dHunger = -35f); brain.onEvent("fed", time)
+        // runs to its bowl, then eats
+        val b = places().bowl
+        val far = abs(b.x - x) > host.win() * 1.5f
+        interrupt(listOf(Step.Move(b.x, b.z, if (far) "run" else "walk"), Step.Pose(if (lib.has("eat")) "eat" else "idle", cycles = 2, sound = "eat", fx = "crumb"),
             Step.Pose(if (lib.has("happy")) "happy" else "idle", cycles = 1, fx = "heart")))
     }
     fun playToy() {
@@ -298,7 +302,7 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
         if (queue.isEmpty()) {
             val n = host.needs()
             val ctx = BrainContext(time, n, x, host.minX(), host.maxX(), host.win(), host.others(),
-                host.climbing() && lib.has("climb"), host.gravity(), restX, z, depthRate(), host.activity())
+                host.climbing() && lib.has("climb"), host.gravity(), restX, z, depthRate(), host.activity(), places())
             val m0 = brain.mood
             queue.addAll(brain.decide(ctx))
             if (brain.mood != m0) host.fx(when (brain.mood) { Mood.HAPPY -> "heart"; Mood.PLAYFUL -> "note"; Mood.CURIOUS -> "sparkle"; Mood.TIRED -> "zzz"; Mood.CALM -> "" }, 2)
@@ -312,7 +316,8 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
                 s.sound?.let { host.sound(it, 0.5f) }
                 s.fx?.let { host.fx(it, 3) }
             }
-            is Step.Move -> { v = max(v, 0f); turnT = -1f; moveClip = null; variant = rnd.nextInt(6) }
+            is Step.Move -> { moveDir = null; moveClip = null; variant = rnd.nextInt(6) }
+            is Step.Turn -> { moveDir = null }
             is Step.Sleep -> { mode = Mode.SLEEP; play(lib.pose("sleep", facing), fade = 0.45f); sleepFx = 0.6f; host.sound("sleep", 0.15f) }
             is Step.Jump -> startJump(s)
             is Step.Hop -> startHop(s)
@@ -334,7 +339,13 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
                 val done = if (s.cycles > 0) cyclesDone >= s.cycles else stepT >= s.seconds
                 if (done) step = null
             }
-            is Step.Move -> if (updateMove(s, dt)) { step = null; v *= 0.5f }
+            is Step.Move -> if (updateMove(s, dt)) {
+                step = null; v *= 0.5f
+                // standing poses are side views: turn the body back to the side before stopping
+                val nx = queue.firstOrNull()
+                if (!heading.horizontal && nx !is Step.Move && nx !is Step.Turn) queue.addFirst(Step.Turn(if (facing >= 0) Dir.E else Dir.W))
+            }
+            is Step.Turn -> if (updateTurn(s, dt)) step = null
             is Step.Sleep -> {
                 advance(dt * 1000f); y = groundYAt()
                 sleepFx -= dt; if (sleepFx <= 0f) { host.fx("zzz", 1); sleepFx = 1.6f }
@@ -346,124 +357,152 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
     }
 
     // ================================================================= locomotion
+    /*
+     * A move is a straight line on the floor, walked with ONE view of the animal (the one matching
+     * the line's direction), so the picture never switches mid-walk. Before setting off the body
+     * pivots from its current heading to the new one through the in-between views (e.g. side ->
+     * 3/4 back -> back), or with the real turn animation for left <-> right.
+     */
+    /** Current body orientation (8 directions). */
+    var heading = Dir.E; private set
+    private var moveDir: Dir? = null
+    private var lineX = 0f; private var lineY = 0f          // unit vector of the path, screen px (y = up the screen)
+    private var wantDir: Dir? = null; private var wantT = 0f // follow mode: direction change must persist
+    // pivot state
+    private var pivotTo: Dir? = null; private var pivotStep: Dir? = null; private var pivotT = 0f; private var pivotDur = 0f
+    private var pivotUsesTurnClip = false
+    val pivoting get() = pivotStep != null
+
     private fun gaitClip(gait: String, d: Dir): Resolved? {
         val pref = if (gait == "run") listOf("run", "walk") else listOf("walk")
         for (a in pref) lib.resolve(a, d, variant)?.let { return it }
         return null
     }
 
+    /** Screen px/s of [c] along its own direction components at rate 1 (horizontal, vertical-up). */
+    private fun clipSpeedX(c: ClipInfo) = c.groundSpeed * host.spriteScale() * depthScale()
+    private fun clipSpeedY(c: ClipInfo) = (if (c.depthPx > 0f) c.depthPx else c.depthSpeed * host.win() * 0.34f / max(1e-3f, host.spriteScale())) * host.spriteScale() * depthScale()
+
+    /** Speed along a straight line (unit lx, ly) that keeps the clip's paws planted. */
+    private fun lineSpeed(c: ClipInfo, cd: Dir, lx: Float, ly: Float): Float {
+        val ax = abs(lx); val ay = abs(ly)
+        val sx = clipSpeedX(c); val sy = clipSpeedY(c)
+        return when {
+            cd.horizontal -> if (sx > 0f) sx / max(ax, 0.5f) else sy
+            cd.depth -> if (sy > 0f) sy / max(ay, 0.5f) else sx
+            else -> if (sx > 0f) min(sx / max(ax, 0.3f), sx * 2f) else sy / max(ay, 0.3f)
+        }
+    }
+
+    private val RING = arrayOf(Dir.E, Dir.NE, Dir.N, Dir.NW, Dir.W, Dir.SW, Dir.S, Dir.SE)
+    private fun ringIdx(d: Dir) = RING.indexOf(d)
+    /** For a half turn, rotate through the front view when possible, else through the side it faces. */
+    private fun halfTurnStep(a: Int): Int {
+        for (st in intArrayOf(1, -1)) if ((1..3).any { Math.floorMod(a + st * it, 8) == 6 }) return st
+        for (st in intArrayOf(1, -1)) if ((1..3).any { Math.floorMod(a + st * it, 8) == (if (facing >= 0) 0 else 4) }) return st
+        return 1
+    }
+
+    /** Turns the body toward [target]; @return true when facing it. */
+    private fun pivot(target: Dir, dt: Float): Boolean {
+        if (heading == target && pivotStep == null) return true
+        if (pivotStep == null) {
+            val a = ringIdx(heading); val b = ringIdx(target)
+            var diff = Math.floorMod(b - a, 8)                          // steps counter-clockwise
+            val turnClip = lib.clips.firstOrNull { it.action == "turn" }
+            if (heading.horizontal && target == heading.mirrored() && turnClip != null) {
+                // real turning artwork: authored right -> front -> left; mirrored it turns left -> right
+                pivotUsesTurnClip = true; pivotStep = target
+                play(Resolved(turnClip, (heading == Dir.W) == (turnClip.dir == Dir.E)), fade = 0.1f); clipMs = 0f
+                turnRate = TURN_CLIP_RATE * host.userSpeed().coerceIn(0.6f, 1.6f)
+                pivotDur = turnClip.durationMs / 1000f / turnRate
+            } else {
+                // one 45-degree step at a time; a half turn goes through the front (the nicer view)
+                val dirStep = if (diff == 4) halfTurnStep(a) else if (diff < 4) 1 else -1
+                val next = RING[Math.floorMod(a + dirStep, 8)]
+                val r = gaitClip("walk", next)
+                pivotUsesTurnClip = false; pivotStep = next
+                if (r != null) { play(r, keepTime = true, fade = 0.12f) }
+                turnRate = 0.55f
+                pivotDur = PIVOT_STEP / host.userSpeed().coerceIn(0.6f, 1.6f)
+            }
+            pivotT = 0f
+        }
+        pivotT += dt
+        advance(dt * 1000f * turnRate)                     // legs keep stepping slowly while the body turns
+        y = groundYAt()
+        if (pivotT >= pivotDur) {
+            heading = pivotStep!!; pivotStep = null
+            if (heading.dx != 0) facing = heading.dx
+            moveClip = null
+            return heading == target
+        }
+        return false
+    }
+
     /** @return true when arrived. */
     private fun updateMove(s: Step.Move, dt: Float): Boolean {
         val tx = s.x.coerceIn(host.minX(), host.maxX()); val tz = s.z.coerceIn(0f, 1f)
-        val dx = tx - x; val dz = tz - z
-        val win = host.win()
-        if (abs(dx) < 1.5f && abs(dz) < 0.004f) { x = tx; z = tz; y = groundYAt(); return true }
+        val dxPx = tx - x; val dyPx = (tz - z) * lift()
+        val dist = kotlin.math.hypot(dxPx, dyPx)
+        if (dist < 1.5f) { x = tx; z = tz; y = groundYAt(); moveDir = null; return true }
 
-        // --- turning: slow down, turn through the front view, then set off the other way
-        if (turnT >= 0f) {
-            turnT += dt
-            advance(dt * 1000f * turnRate)   // turn artwork (or the front view) keeps moving while the body turns
-            if (turnT >= turnDur) { turnT = -1f; facing = -facing; moveClip = null }
-            y = groundYAt()
-            return false
-        }
-        val d = Dir.of(dx / win, dz * lift() / win)   // compare both axes in screen units
-        val wantSide = d.dx
-        if (wantSide != 0 && wantSide != facing) {
-            if (v > 0.12f && moveClip != null) { v = max(0f, v - dt / 0.22f); stepMove(dt, tx, tz, braking = true); return false }
-            startTurn(); return false
-        }
-        val r = moveClip?.takeIf { it.clip.dir == d || (it.mirror && it.clip.dir == d.mirrored()) || dirCompatible(it, d) } ?: gaitClip(s.gait, d)
-        if (r == null) {
-            // this animal has no artwork for that direction: go straight to the target instead
-            if (d.depth) { z = tz; y = groundYAt(); return true }
-            x = tx; return true
-        }
-        if (r !== moveClip) {
-            // keep the leg phase when switching between variants of the same gait
-            play(r, keepTime = moveClip != null && moveClip!!.clip.gait == r.clip.gait && moveClip!!.clip.dir.horizontal == r.clip.dir.horizontal)
-            moveClip = r
-        }
-        // target speed: full speed, easing out when close (no sudden stop)
+        val want = Dir.of(dxPx, dyPx)
+        if (pivotStep != null) { pivot(pivotTo ?: want, dt); return false }
+        val md = moveDir
+        if (md == null) {
+            // new straight line: pivot to its direction first
+            if (heading != want) {
+                if (v > 0.12f && moveClip != null) { v = max(0f, v - dt / 0.22f); glide(dt); return false }
+                pivotTo = want; pivot(want, dt); return false
+            }
+            moveDir = want; wantDir = null
+        } else if (want != md) {
+            // target moved (finger follow): change direction only if it persists, never mid-stride jitter
+            if (wantDir != want) { wantDir = want; wantT = 0f } else wantT += dt
+            if (wantT > 0.25f || dist < host.win() * 0.05f) {
+                if (v > 0.12f) { v = max(0f, v - dt / 0.22f); glide(dt); return false }
+                moveDir = null; wantDir = null; pivotTo = want; pivot(want, dt); return false
+            }
+        } else wantDir = null
+        val dir = moveDir!!
+        val r = moveClip ?: gaitClip(s.gait, dir)?.also { play(it, keepTime = false, fade = 0.12f); moveClip = it }
+        if (r == null) { x = tx; z = tz; y = groundYAt(); moveDir = null; return true }   // no artwork at all for this animal
+        lineX = dxPx / dist; lineY = dyPx / dist
         val c = r.clip
-        val hs = horizontalSpeed(c, 1f)
-        val tLeft = max(if (hs > 1e-3f) abs(dx) / hs else 0f, if (c.depthSpeed > 1e-4f) abs(dz) / (c.depthSpeed * depthRate() * host.userSpeed()) else 0f)
-        val vt = min(1f, max(0.3f, tLeft / 0.55f))
-        v = if (v < vt) min(vt, v + dt / ACCEL_TIME) else max(vt, v - dt / 0.3f)
-        stepMove(dt, tx, tz, braking = false)
-        return false
-    }
-
-    private fun dirCompatible(r: Resolved, d: Dir): Boolean {
-        val cd = if (r.mirror) r.clip.dir.mirrored() else r.clip.dir
-        if (cd == d) return true
-        // a side clip serving a diagonal, or a depth clip serving a diagonal: keep it while still valid
-        if (!d.horizontal && !d.depth) return (cd.horizontal && cd.dx == d.dx) || (cd.depth && cd.dz == d.dz)
-        return false
-    }
-
-    /** Screen px/s at playback rate [rate], including size, depth perspective and user speed. */
-    private fun horizontalSpeed(c: ClipInfo, rate: Float) = c.groundSpeed * host.spriteScale() * depthScale() * rate * host.userSpeed() * brain.profile.pace.coerceIn(0.85f, 1.15f)
-
-    private fun stepMove(dt: Float, tx: Float, tz: Float, braking: Boolean) {
-        val r = moveClip ?: return
-        val c = r.clip
-        val rate = v * host.userSpeed() * brain.profile.pace.coerceIn(0.85f, 1.15f)
-        advance(dt * 1000f * rate)               // clip time and position share the same rate
         val cd = if (r.mirror) c.dir.mirrored() else c.dir
+        val speed = lineSpeed(c, cd, lineX, lineY) * host.userSpeed() * brain.profile.pace.coerceIn(0.85f, 1.15f)
+        // ease in from standstill, ease out near the target
+        val vt = min(1f, max(0.3f, dist / max(1f, speed * 0.55f)))
+        v = if (v < vt) min(vt, v + dt / ACCEL_TIME) else max(vt, v - dt / 0.3f)
+        val rate = v * host.userSpeed() * brain.profile.pace.coerceIn(0.85f, 1.15f)
+        advance(dt * 1000f * rate)                       // clip time and travel share the same rate -> no sliding
+        val stepPx = min(dist, lineSpeed(c, cd, lineX, lineY) * rate * dt)
         val x0 = x; val z0 = z
-        try { moveBody(c, cd, dt, rate, tx, tz, braking) } finally {
-            val t = travel.getOrPut(c.file) { FloatArray(3) }
-            t[0] += abs(x - x0) / (host.spriteScale() * depthScale()); t[1] += dt * 1000f * rate; t[2] += abs(z - z0)
-        }
-        x = x.coerceIn(host.minX(), host.maxX())
+        x = (x + lineX * stepPx).coerceIn(host.minX(), host.maxX())
+        z = (z + lineY * stepPx / lift()).coerceIn(0f, 1f)
         y = groundYAt()
+        val t = travel.getOrPut(c.file) { FloatArray(3) }
+        t[0] += abs(x - x0) / (host.spriteScale() * depthScale()); t[1] += dt * 1000f * rate; t[2] += abs(z - z0)
         val f = frameOf()
         if (f != lastFrame) { if (f in c.steps) host.sound("step", 0.12f); lastFrame = f }
+        return false
     }
 
-    private fun moveBody(c: ClipInfo, cd: Dir, dt: Float, rate: Float, tx: Float, tz: Float, braking: Boolean) {
-        if (!cd.horizontal && !cd.depth) {
-            // true diagonal artwork: both components follow the clip's own stride
-            val dxs = c.groundSpeed * host.spriteScale() * depthScale() * rate * dt
-            x = if (braking) x + cd.dx * dxs else approach(x, tx, dxs)
-            if (!braking) z = approach(z, tz, c.depthSpeed * depthRate() * rate * dt)
-            return
-        }
-        if (c.groundSpeed > 0f) {
-            val dxs = c.groundSpeed * host.spriteScale() * depthScale() * rate * dt
-            val dir = if (cd.dx != 0) cd.dx.toFloat() else facing.toFloat()
-            x = if (braking) x + dir * dxs else approach(x, tx, dxs)
-            // diagonal served by a side view: drift slowly in depth
-            if (!braking && abs(tz - z) > 0.004f) z = approach(z, tz, DIAG_DRIFT * 0.34f * depthRate() * rate * dt)
-        }
-        if (c.depthSpeed > 0f) {
-            z = approach(z, tz, c.depthSpeed * depthRate() * rate * dt)
-            // diagonal served by a front/back view: limited sideways drift
-            if (abs(tx - x) > 1f) x = approach(x, tx, DIAG_DRIFT * host.win() * 0.3f * rate * dt)
-        }
+    /** Coasting to a stop along the current line (before a pivot). */
+    private fun glide(dt: Float) {
+        val r = moveClip ?: return
+        val c = r.clip; val cd = if (r.mirror) c.dir.mirrored() else c.dir
+        val rate = v * host.userSpeed()
+        advance(dt * 1000f * rate)
+        val px = lineSpeed(c, cd, lineX, lineY) * rate * dt
+        x = (x + lineX * px).coerceIn(host.minX(), host.maxX()); z = (z + lineY * px / lift()).coerceIn(0f, 1f); y = groundYAt()
     }
 
-    private var turnDur = TURN_TIME
+    /** Step.Turn: pivot in place to a heading. */
+    private fun updateTurn(s: Step.Turn, dt: Float): Boolean = pivot(s.dir, dt).also { if (it) { moveClip = null } }
+
     private var turnRate = 0.8f
-
-    private fun startTurn() {
-        v = 0f; turnT = 0f
-        val turn = lib.clips.firstOrNull { it.action == "turn" }
-        if (turn != null) {
-            // real turning artwork: authored right -> front -> left; mirrored it turns left -> right
-            val mirror = (facing < 0) == (turn.dir == Dir.E)
-            play(Resolved(turn, mirror), fade = 0.1f); clipMs = 0f
-            turnRate = TURN_CLIP_RATE * host.userSpeed().coerceIn(0.6f, 1.6f)
-            turnDur = turn.durationMs / 1000f / turnRate
-        } else {
-            // turn through the front view if the artwork has one, else a soft cross-fade
-            val front = lib.resolve("walk", Dir.S)
-            if (front != null) { play(front, fade = 0.12f); clipMs = 0f } else play(lib.pose("idle", -facing), fade = TURN_TIME)
-            turnRate = 0.8f; turnDur = TURN_TIME
-        }
-        moveClip = null
-    }
 
     // ================================================================= jumping & falling
     private fun playPhase(action: String, phase: String, loop: Boolean) {
@@ -488,7 +527,7 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
         val dir = if (s.x >= x) 1 else -1
         if (dir != facing && abs(s.x - x) > 4f) {
             // turn first (with the turn artwork), then jump
-            queue.addFirst(s); step = Step.Move(x + dir * 3f, z); turnT = -1f; moveClip = null; return
+            queue.addFirst(s); step = Step.Turn(if (dir > 0) Dir.E else Dir.W); moveDir = null; return
         }
         hop = s; jumpH = s.height; jumpFwd = 0f
         playPhase("jump", "takeoff", loop = false)
@@ -552,10 +591,20 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
         }
     }
 
+    private var placesCache: Places? = null; private var placesKey = 0f
+    /** The animal's bed/bowl/water/toy, recomputed only when the screen size changes. */
+    fun places(): Places {
+        if (restX.isNaN()) restX = if (rnd.nextBoolean()) host.minX() + host.win() * 0.1f else host.maxX() - host.win() * 0.1f
+        val key = host.minX() * 31f + host.maxX() * 7f + host.win()
+        if (placesCache == null || key != placesKey) { placesKey = key; placesCache = Places.around(restX, 0f, host.minX(), host.maxX(), host.win()) }
+        return placesCache!!
+    }
+
     private fun land() {
         hop?.let { h -> x = h.x.coerceIn(host.minX(), host.maxX()); z = h.z.coerceIn(0f, 1f) }   // sub-frame correction
         hop = null
         vx = 0f; vy = 0f; mode = Mode.GROUND; pose.shadow = 1f; y = groundYAt()
+        heading = if (facing >= 0) Dir.E else Dir.W; moveDir = null; pivotStep = null
         val r = lib.pose("jump", facing)
         val landR = r?.clip?.phases?.get("land")
         step = null
@@ -615,11 +664,12 @@ class AnimalEngine(val lib: ClipLibrary, private val host: EngineHost, seed: Lon
 
     companion object {
         const val TURN_TIME = 0.32f
+        /** Time to turn the body 45 degrees (one in-between view). */
+        const val PIVOT_STEP = 0.2f
         const val FAR_SHRINK = 0.22f
         /** The 12-frame turn clip is played 1.5x faster (0.8 s), close to a real puppy turning on the spot. */
         const val TURN_CLIP_RATE = 1.5f
         const val ACCEL_TIME = 0.45f
-        const val DIAG_DRIFT = 0.35f
         private fun approach(a: Float, b: Float, step: Float): Float = if (abs(b - a) <= step) b else a + sign(b - a) * step
     }
 }

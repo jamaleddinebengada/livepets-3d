@@ -62,7 +62,7 @@ fun runEngineTests(args: Array<String>): Int {
     var lastX = e.x; var wrongView = 0
     run {
         e.script(listOf(Step.Move(600f, 0f), Step.Move(80f, 0f), Step.Move(80f, 0.12f), Step.Move(80f, 0f, "run"),
-            Step.Move(650f, 0f, "run"), Step.Jump(0.6f, 0.45f), Step.Move(300f, 0.1f), Step.Move(500f, 0f), Step.Move(150f, 0.12f), Step.Move(450f, 0f), Step.Pose("idle", 999f)))
+            Step.Move(650f, 0f, "run"), Step.Jump(0.6f, 0.45f), Step.Move(300f, 0.1f), Step.Move(500f, 0f), Step.Move(150f, 0.12f), Step.Move(450f, 0f), Step.Move(150f, 0f), Step.Move(550f, 0f), Step.Pose("idle", 999f)))
         var t = 0f
         while (t < 90f) {
             e.update(dt); log(); t += dt
@@ -78,7 +78,7 @@ fun runEngineTests(args: Array<String>): Int {
         }
     }
     check("no sideways move ever shows a front/back view or faces backwards", wrongView == 0, "violations=$wrongView")
-    check("direction change plays the turn artwork (right->front->left)", sawFrontDuringTurn && turnFrames.contains(0) && turnFrames.contains(11), turnFrames.distinct().toString())
+    check("direction change plays the turn artwork (right->front->left)", sawFrontDuringTurn && turnFrames.contains(0) && turnFrames.contains(l.clips.first { it.action == "turn" }.frames - 1), turnFrames.distinct().toString())
     check("turn artwork is mirrored for left->right turns", turnMirrors.size == 2, turnMirrors.toString())
 
     // sliding: distance per clip time must equal the clip's ground speed
@@ -110,8 +110,10 @@ fun runEngineTests(args: Array<String>): Int {
         e2.script(listOf(Step.Jump(0.5f, 0.5f), Step.Pose("idle", 99f)))
         val frames = ArrayList<Int>(); var minY = 1e9f; var landed = false; val modes = ArrayList<String>()
         for (i in 0 until 240) { e2.update(dt); if (e2.pose.file == "jump") frames.add(e2.pose.frame); minY = minOf(minY, e2.y); modes.add(e2.mode.name) }
-        val air = frames.filter { it in 4..11 }
-        check("jump plays takeoff -> air -> land frames in order", frames.isNotEmpty() && frames.first() in 0..3 && frames.contains(12) && frames.contains(15), frames.distinct().toString())
+        val jc = l.clips.first { it.action == "jump" }
+        val tk = jc.phases["takeoff"]!!; val ar = jc.phases["air"]!!; val ld = jc.phases["land"]!!
+        val air = frames.filter { it in ar }
+        check("jump plays takeoff -> air -> land frames in order", frames.isNotEmpty() && frames.first() in tk && frames.contains(ld.first) && frames.contains(ld.last), frames.distinct().toString())
         check("air frames advance monotonically with the flight", air.zipWithNext().all { (a, b) -> b >= a })
         check("the animal actually leaves the ground", minY < 2000f - 100f, "apex=%.0f".format(2000f - minY))
     }
@@ -130,7 +132,7 @@ fun runEngineTests(args: Array<String>): Int {
         check("varied behaviour (no behaviour above 35%)", counts.values.maxOrNull()!! < n * 0.35f)
         check("rarely repeats the same behaviour twice in a row", repeats < n * 0.12f, "repeats=$repeats")
         check("husky personality: runs/plays/howls", (counts["zoomies"] ?: 0) > 0 && (counts["play"] ?: 0) > 0 && (counts["vocal"] ?: 0) > 0)
-        check("autonomous diagonal roaming is chosen", (counts["roam"] ?: 0) > 0)
+        check("purposeful behaviours are chosen (explore, go home, come to you)", (counts["explore"] ?: 0) > 0 && (counts["come_to_user"] ?: 0) > 0)
         val tiredBrain = AnimalBrain(l, kotlin.random.Random(9)); val tc = HashMap<String, Int>()
         for (i in 0 until 100) { tiredBrain.decide(BrainContext(i * 200f, Needs(12f, 70f, 20f), 300f, 0f, 690f, 390f, emptyList(), true, true, 20f)); tc[tiredBrain.lastChoice] = (tc[tiredBrain.lastChoice] ?: 0) + 1 }
         check("tired husky mostly sleeps or rests", (tc["sleep"] ?: 0) + (tc["rest"] ?: 0) > 40, tc.toString())
@@ -156,7 +158,7 @@ fun runEngineTests(args: Array<String>): Int {
         while (e4.mode != AnimalEngine.Mode.GROUND && t < 300) { e4.update(dt); t++ }
         check("release -> short fall, lands on the floor where it was dropped", e4.mode == AnimalEngine.Mode.GROUND && abs(e4.y - e4.groundYAt()) < 1f && e4.y > 900f && e4.y < 900f + 390f * 0.4f, "y=%.0f frames=$t".format(e4.y))
         repeat(3) { e4.update(dt) }
-        check("landing frames play after a fall", e4.pose.file == "jump" && e4.pose.frame in 12..15, "frame=${e4.pose.frame}")
+        check("landing frames play after a fall", e4.pose.file == "jump" && e4.pose.frame in l.clips.first { it.action == "jump" }.phases["land"]!!, "frame=${e4.pose.frame}")
         e4.nap(); repeat(120) { e4.update(dt) }
         check("nap -> sleeping in bed clip", e4.mode == AnimalEngine.Mode.SLEEP && e4.pose.file == "sleep")
         e4.tap(); repeat(3) { e4.update(dt) }
@@ -188,6 +190,41 @@ fun runEngineTests(args: Array<String>): Int {
         check("every animation change is cross-faded (no hard cuts)", cuts == 0, "cuts=$cuts")
         check("moods change over time (calm/curious/playful/tired...)", moods.size >= 3, moods.toString())
         check("hops between spots happen", "hop" in choices)
+    }
+    // ---- natural turning: the body turns 45 degrees at a time, and the view never changes mid-walk
+    run {
+        val hh = Host(); val e8 = AnimalEngine(l, hh, 17); e8.place(300f)
+        val ring = listOf(Dir.E, Dir.NE, Dir.N, Dir.NW, Dir.W, Dir.SW, Dir.S, Dir.SE)
+        var lastH = e8.heading; var badTurns = 0; var midWalkSwitch = 0; var lastFile = e8.pose.file; var px = e8.x; var pz = e8.z; var turns = 0
+        for (i in 0 until 60 * 60 * 6) {
+            e8.update(dt)
+            val h = e8.heading
+            if (h != lastH) {
+                turns++
+                val d = Math.floorMod(ring.indexOf(h) - ring.indexOf(lastH), 8)
+                val halfTurnWithClip = h == lastH.mirrored() && lastH.horizontal
+                if (!(d == 1 || d == 7 || halfTurnWithClip)) badTurns++
+                lastH = h
+            }
+            val moved = hypot(e8.x - px, (e8.z - pz) * 1900f) > 0.8f
+            if (e8.mode == AnimalEngine.Mode.GROUND && e8.currentAction() == "move" && !e8.pivoting && moved && e8.pose.file != lastFile && e8.pose.blend >= 1f) midWalkSwitch++
+            lastFile = e8.pose.file; px = e8.x; pz = e8.z
+        }
+        check("body turns step by step (45 degrees) or with the turn animation", badTurns == 0 && turns > 10, "turns=$turns bad=$badTurns")
+        check("the animal's view never switches in the middle of a walk", midWalkSwitch == 0, "switches=$midWalkSwitch")
+    }
+    // ---- places: sleeps in its bed corner, drinks at its water, asks for food at its bowl, eats at the bowl when fed
+    run {
+        val hp = Host(energy = 80f, happy = 70f, hunger = 30f); val e9 = AnimalEngine(l, hp, 23); e9.place(350f)
+        e9.update(dt); val pl = e9.places()
+        fun runUntil(act: String, max: Int = 60 * 90): Boolean { var i = 0; while (i < max) { e9.update(dt); if (e9.pose.file == act && e9.currentAction() == act) return true; i++ }; return false }
+        e9.feed()
+        val ate = runUntil("eat")
+        check("fed: walks/runs to its bowl, then eats there", ate && abs(e9.x - pl.bowl.x) < 3f && abs(e9.z - pl.bowl.z) < 0.01f, "x=%.0f bowl=%.0f".format(e9.x, pl.bowl.x))
+        val b = AnimalBrain(l, kotlin.random.Random(3))
+        val steps = b.decide(BrainContext(10f, Needs(12f, 70f, 20f), 300f, 0f, 690f, 390f, emptyList(), true, true, pl.bed.x, 0.3f, 0.1f, 1f, pl))
+        val mv = steps.firstOrNull() as? Step.Move
+        check("tired: walks to its bed corner to sleep/rest", (b.lastChoice == "sleep" || b.lastChoice == "rest") && mv != null && abs(mv.x - pl.bed.x) < 1f, b.lastChoice)
     }
     // ---- hop lands exactly on its target spot
     run {

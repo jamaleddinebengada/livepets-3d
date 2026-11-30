@@ -283,7 +283,7 @@ class SpritePetView(context: Context, val controller: PetController, private val
      */
     fun poseChanged() {
         val p = controller.pose ?: return
-        val sig = "${p.file}|${p.frame}|${p.mirror}|${p.prevFile}|${p.prevFrame}|${(p.blend * 24).toInt()}|${(p.depthScale * 300).toInt()}|${p.rotation.toInt()}|${(p.shadow * 12).toInt()}"
+        val sig = "${p.file}|${p.frame}|${p.mirror}|${p.prevFile}|${p.prevFrame}|${(p.blend * 24).toInt()}|${(p.depthScale * 300).toInt()}|${p.rotation.toInt()}|${(p.shadow * 12).toInt()}|${(p.subX * 4).toInt()}|${(p.subY * 4).toInt()}"
         if (sig != lastSig || needsRetry) { lastSig = sig; invalidate() }
     }
 
@@ -291,6 +291,11 @@ class SpritePetView(context: Context, val controller: PetController, private val
         val w = width.toFloat(); val h = height.toFloat()
         val footY = h * footFrac
         val scale = a.scaleFor(w, h) * p.depthScale
+        c.save(); c.translate(p.subX, p.subY)
+        try { drawEngineInner(c, p, a, w, h, footY, scale) } finally { c.restore() }
+    }
+
+    private fun drawEngineInner(c: Canvas, p: com.livepets3d.app.anim.engine.RenderPose, a: AnimalAssetManager, w: Float, h: Float, footY: Float, scale: Float) {
         controller.headFrac = (footY - a.refHeight * scale * 0.85f) / h
         if (w < 2f || h < 2f) return
         if (p.shadow > 0.02f && a.refWidth * scale * 0.3f > 1f) {

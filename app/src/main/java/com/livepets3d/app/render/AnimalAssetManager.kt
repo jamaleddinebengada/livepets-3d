@@ -66,8 +66,8 @@ class AnimalAssetManager private constructor(private val context: Context, val i
     }
 
     companion object {
-        /** ~11 MB per typical 16-frame sheet: keeps the clips in use plus a few recent ones. */
-        private const val BUDGET = 64L * 1024 * 1024
+        /** 12-18 MB per 24-32 frame sheet: keeps the clips in use plus a few recent ones. */
+        private const val BUDGET = 100L * 1024 * 1024
         private val DECODER = Executors.newSingleThreadExecutor { r -> Thread(r, "pet-sheet-decoder").apply { priority = Thread.NORM_PRIORITY - 1 } }
 
         fun load(context: Context, id: String): AnimalAssetManager? = try {

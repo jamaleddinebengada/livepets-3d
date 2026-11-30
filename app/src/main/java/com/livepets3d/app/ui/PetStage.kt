@@ -202,7 +202,7 @@ class PetStage(context: Context, species: PetSpecies, zoom: Float = 1.25f, priva
     }
 
     fun feed() {
-        engine?.let { it.feed(); app.sound.play("crunch", 0.6f); app.repo.addXp(ctl.species, 6); app.repo.bumpQuest(Quest.FEED); onStatsChanged?.invoke(); return }
+        engine?.let { it.feed(); app.repo.addXp(ctl.species, 6); app.repo.bumpQuest(Quest.FEED); onStatsChanged?.invoke(); return }
         ctl.facing = 0f; ctl.restart(Anim.EAT); fx.water = false; fx.showBowl = spritePack?.has("eat") != true
         fx.burst(EffectsView.Kind.CRUMB, 6)
         app.sound.play("crunch", 0.7f)

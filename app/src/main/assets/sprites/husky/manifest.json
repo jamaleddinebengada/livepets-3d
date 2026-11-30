@@ -2,50 +2,50 @@
  "animal": "husky",
  "personality": "husky",
  "bodyLengthPx": 225,
- "_note": "groundSpeed = sprite px/s at playback rate 1, calibrated so the planted paws do not slide (see docs/ANIMATION_ENGINE.md). Frame data comes from each <file>.json. Diagonals: back_right/front_right clips, mirrored for back_left/front_left.",
+ "_note": "groundSpeed (side) and depthPx (up/down) are sprite px/s at playback rate 1, MEASURED by maximising the overlap of the ground-contact paws between consecutive frames (v0.12). walk_right (16 frames) is a walk-in-place and is not used for travelling. v0.12: every clip has optical-flow in-between frames (20-25 fps); in-between frames where the two source frames disagree are held instead (no ghosting). Phase/step frame indices are for the doubled sheets.",
  "clips": {
   "walk_right": {
    "file": "walk",
-   "action": "walk",
+   "action": "walk_inplace",
    "dir": "right",
-   "groundSpeed": 78,
+   "groundSpeed": 7,
    "gait": "walk",
    "steps": [
-    3,
-    11
+    6,
+    22
    ]
   },
   "walk_right_2": {
    "file": "walk2",
    "action": "walk",
    "dir": "right",
-   "groundSpeed": 150,
+   "groundSpeed": 213,
    "gait": "walk",
    "steps": [
-    2,
-    8
+    4,
+    16
    ]
   },
   "walk_right_3": {
    "file": "walk3",
    "action": "walk",
    "dir": "right",
-   "groundSpeed": 135,
+   "groundSpeed": 156,
    "gait": "walk",
    "steps": [
-    2,
-    8
+    4,
+    16
    ]
   },
   "walk_left": {
    "file": "walk_left",
    "action": "walk",
    "dir": "left",
-   "groundSpeed": 120,
+   "groundSpeed": 125,
    "gait": "walk",
    "steps": [
-    2,
-    8
+    4,
+    16
    ]
   },
   "walk_back": {
@@ -55,9 +55,10 @@
    "depthSpeed": 0.34,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 40
   },
   "walk_back_2": {
    "file": "away2",
@@ -66,9 +67,10 @@
    "depthSpeed": 0.34,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 40
   },
   "walk_front": {
    "file": "toward",
@@ -77,19 +79,20 @@
    "depthSpeed": 0.34,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 45
   },
   "run_right": {
    "file": "run",
    "action": "run",
    "dir": "right",
-   "groundSpeed": 300,
+   "groundSpeed": 200,
    "gait": "run",
    "steps": [
-    4,
-    12
+    8,
+    24
    ]
   },
   "run_front": {
@@ -99,9 +102,10 @@
    "depthSpeed": 0.55,
    "gait": "run",
    "steps": [
-    3,
-    9
-   ]
+    6,
+    18
+   ],
+   "depthPx": 110
   },
   "jump": {
    "file": "jump",
@@ -111,19 +115,19 @@
    "phases": {
     "takeoff": [
      0,
-     3
+     6
     ],
     "air": [
-     4,
-     11
+     8,
+     22
     ],
     "fall": [
-     9,
-     11
+     18,
+     22
     ],
     "land": [
-     12,
-     15
+     24,
+     30
     ]
    }
   },
@@ -176,55 +180,59 @@
    "file": "climb",
    "action": "climb",
    "dir": "right",
-   "groundSpeed": 95
+   "groundSpeed": 55
   },
   "walk_front_right": {
    "file": "walk_front_right",
    "action": "walk",
    "dir": "front_right",
-   "groundSpeed": 88,
+   "groundSpeed": 49,
    "depthSpeed": 0.24,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 25
   },
   "walk_front_right_2": {
    "file": "walk_front_right_2",
    "action": "walk",
    "dir": "front_right",
-   "groundSpeed": 95,
+   "groundSpeed": 166,
    "depthSpeed": 0.18,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 83
   },
   "walk_back_right": {
    "file": "walk_back_right",
    "action": "walk",
    "dir": "back_right",
-   "groundSpeed": 85,
+   "groundSpeed": 70,
    "depthSpeed": 0.24,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 35
   },
   "walk_back_right_2": {
    "file": "walk_back_right_2",
    "action": "walk",
    "dir": "back_right",
-   "groundSpeed": 85,
+   "groundSpeed": 31,
    "depthSpeed": 0.24,
    "gait": "walk",
    "steps": [
-    2,
-    8
-   ]
+    4,
+    16
+   ],
+   "depthPx": 25
   },
   "turn": {
    "file": "turn",
